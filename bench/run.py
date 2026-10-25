@@ -111,7 +111,7 @@ def answer(q, cond, hot=None):
         add(usage, u); ctx.append(u["prompt"])
         return (m.get("content") or "").strip(), usage, ctx, calls, extra
     elif cond in CYTH_CONDS:
-        hid, rec = cb.build(DS, q)          # cached; built beforehand by `python cyth_bench.py <ds>`
+        hid, rec = cb.build(DS, q, drain_summaries=not NODRAIN)          # cached; built beforehand by `python cyth_bench.py <ds>`
         if cond == "D":
             block = rec["block"]
         elif cond in ("F", "FG"):
@@ -177,7 +177,7 @@ def _loop(q, cond, msgs, usage, ctx, extra, cy):
                     res = f"error: {e}"
             msgs.append({"role": "tool", "tool_call_id": tc["id"], "content": res})
 
-DS, E_BUDGET = None, None
+DS, E_BUDGET, NODRAIN = None, None, False
 
 def e_budget(qs, ds):
     """E's fixed budget: the median of D's view-block bytes over this dataset's pilot sample (per question)."""
@@ -228,16 +228,27 @@ def main():
     ap.add_argument("--dataset", choices=["lme", "locomo"], required=True)
     ap.add_argument("--cond", choices=["B0", "B1", "C", "D", "E", "G", "F", "FG"], required=True)
     ap.add_argument("--n", type=int, default=50)
+    ap.add_argument("--split", choices=["dev", "test"], help="A1 split (bench/splits/<ds>_<split>.json) instead of the --n pilot sample. "
+                    "E's byte budget stays the frozen pilot value (median D block over the n=50 pilot sample). "
+                    "--nodrain: build cyth stores without model summaries (LME E/FG only)")
+    ap.add_argument("--nodrain", action="store_true")
     ap.add_argument("--seed", type=int, default=0, help="replicate label; the API has no seed, so replicates differ by temperature 0.7 sampling only")
     ap.add_argument("--workers", type=int, default=16)
     a = ap.parse_args()
-    qs = data.sample(data.load(a.dataset), a.n, a.dataset)
-    global DS, E_BUDGET
-    DS = a.dataset
+    allq = data.load(a.dataset)
+    pilot = data.sample(allq, a.n, a.dataset)
+    if a.split:
+        ids = json.load(open(os.path.join(HERE, "splits", f"{a.dataset}_{a.split}.json")))["qids"]
+        by = {q.qid: q for q in allq}
+        qs = [by[i] for i in ids]
+    else:
+        qs = pilot
+    global DS, E_BUDGET, NODRAIN
+    DS, NODRAIN = a.dataset, a.nodrain
     if a.cond in ("E", "F", "FG"):
-        E_BUDGET = e_budget(qs, a.dataset)
-        print(f"E budget = median D block bytes over the {len(qs)} sampled questions = {E_BUDGET}", file=sys.stderr)
-    rid = f"{a.dataset}-{a.cond}-n{a.n}-s{a.seed}"
+        E_BUDGET = e_budget(pilot, a.dataset)    # frozen: pilot median, never recomputed on the split
+        print(f"E budget = median D block bytes over the {len(pilot)} pilot questions = {E_BUDGET}", file=sys.stderr)
+    rid = f"{a.dataset}-{a.cond}-{a.split}-s{a.seed}" if a.split else f"{a.dataset}-{a.cond}-n{a.n}-s{a.seed}"
     path = os.path.join(HERE, "results", rid + ".jsonl")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     t0 = time.time()

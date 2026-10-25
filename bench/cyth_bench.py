@@ -205,18 +205,22 @@ def drain(cy, workers=8):
 
 VIEW_SESSION = "bench-answer"
 
-def build(ds, q):
-    """Ingest + drain + view for q's history. Cached in bench/data/cyth/<hid>/view.json."""
+def build(ds, q, drain_summaries=True):
+    """Ingest + drain + view for q's history. Cached in bench/data/cyth/<hid>/view.json.
+    drain_summaries=False (LME test, conditions E/FG only: a drain costs ~$0.25 per history): ingest + view with no
+    model summaries (pins come from sync, not from summaries); cached apart as view.nodrain.json."""
     sessions = sessions_of(ds, q)
     hid = hid_of(sessions)
-    vf = os.path.join(ROOT, hid, "view.json")
+    vf = os.path.join(ROOT, hid, "view.json" if drain_summaries else "view.nodrain.json")
     if os.path.exists(vf):
         return hid, json.load(open(vf))
     cy = Cyth(hid)
     try:
         st0 = ingest(cy, sessions, q.items)
         t0 = time.time()
-        sm = drain(cy)
+        sm = drain(cy) if drain_summaries else {"outcomes": {}, "calls_new": 0, "calls_cached": 0, "retries_by_node": 0,
+                                                "usage_onetime": {"prompt": 0, "cached": 0, "completion": 0},
+                                                "usage_new_this_run": {"prompt": 0, "cached": 0, "completion": 0}}
         v = cy.call("view", "claude", VIEW_SESSION)
         st = cy.call("status")
         ver = cy.call("verify")
