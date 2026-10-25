@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""run.py --dataset {lme,locomo} --cond {B0,B1,C} --n 50 --seed S
+"""run.py --dataset {lme,locomo} --cond {B0,B1,C,D,E} --n 50 --seed S
 One JSONL row per question -> results/<run-id>.jsonl. See PREREG.md."""
 import argparse, json, os, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import data, llm, judge
+import statistics
+import cyth_bench as cb
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAP = 128_000          # context cap, tokens
@@ -98,9 +100,27 @@ def answer(q, cond):
         extra.update(dropped_items=dropped, b1_retries=retries)
         add(usage, u); ctx.append(u["prompt"])
         return (m.get("content") or "").strip(), usage, ctx, calls, extra
+    elif cond in ("D", "E"):
+        hid, rec = cb.build(DS, q)          # cached; built beforehand by `python cyth_bench.py <ds>`
+        if cond == "D":
+            block = rec["block"]
+        else:
+            block, nitems = cb.header_block(q.items, E_BUDGET, cb.pinned_of(rec["block"]))
+            extra["e_items"] = nitems
+        extra.update(hid=hid, block_bytes=len(block.encode()))
+        msgs.append({"role": "user", "content": block + "\n\n" + user_msg(q)})
+        cy = cb.Cyth(hid)
     else:  # C
         msgs.append({"role": "user", "content": user_msg(q)})
-    tools = TOOLS if cond == "C" else None
+    try:
+        return _loop(q, cond, msgs, usage, ctx, extra, cy if cond in ("D", "E") else None)
+    finally:
+        if cond in ("D", "E"):
+            cy.close()
+
+def _loop(q, cond, msgs, usage, ctx, extra, cy):
+    calls = 0
+    tools = TOOLS if cond == "C" else cb.TOOLS if cond in ("D", "E") else None
     while True:
         m, u = llm.chat(msgs, tools=tools if calls < MAX_TOOL_CALLS else None)
         add(usage, u); ctx.append(u["prompt"])
@@ -115,7 +135,14 @@ def answer(q, cond):
                 calls += 1
                 try:
                     a = json.loads(tc["function"]["arguments"] or "{}")
-                    if tc["function"]["name"] == "find":
+                    if cy is not None:
+                        res = cb.tool(cy, tc["function"]["name"], a)
+                        k = tc["function"]["name"] + (":range" if "-" in str(a.get("ref", "")) else "")
+                        extra.setdefault("tool_names", {}); extra["tool_names"][k] = extra["tool_names"].get(k, 0) + 1
+                        if res == tc["function"]["name"] + " failed":
+                            extra["tool_fail"] = extra.get("tool_fail", 0) + 1
+                            extra.setdefault("tool_fail_args", []).append(json.dumps(a, ensure_ascii=False)[:200])
+                    elif tc["function"]["name"] == "find":
                         res = tool_find(q.items, str(a.get("query", "")), bool(a.get("regex")))
                     elif tc["function"]["name"] == "zoom":
                         res = tool_zoom(q.items, a.get("id"))
@@ -124,6 +151,12 @@ def answer(q, cond):
                 except Exception as e:
                     res = f"error: {e}"
             msgs.append({"role": "tool", "tool_call_id": tc["id"], "content": res})
+
+DS, E_BUDGET = None, None
+
+def e_budget(qs, ds):
+    """E's fixed budget: the median of D's view-block bytes over this dataset's pilot sample (per question)."""
+    return int(statistics.median(cb.build(ds, q)[1]["bytes"] for q in qs))
 
 def one(q, cond, seed, ds):
     t0 = time.time()
@@ -144,12 +177,17 @@ def one(q, cond, seed, ds):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", choices=["lme", "locomo"], required=True)
-    ap.add_argument("--cond", choices=["B0", "B1", "C"], required=True)
+    ap.add_argument("--cond", choices=["B0", "B1", "C", "D", "E"], required=True)
     ap.add_argument("--n", type=int, default=50)
     ap.add_argument("--seed", type=int, default=0, help="replicate label; the API has no seed, so replicates differ by temperature 0.7 sampling only")
     ap.add_argument("--workers", type=int, default=16)
     a = ap.parse_args()
     qs = data.sample(data.load(a.dataset), a.n, a.dataset)
+    global DS, E_BUDGET
+    DS = a.dataset
+    if a.cond == "E":
+        E_BUDGET = e_budget(qs, a.dataset)
+        print(f"E budget = median D block bytes over the {len(qs)} sampled questions = {E_BUDGET}", file=sys.stderr)
     rid = f"{a.dataset}-{a.cond}-n{a.n}-s{a.seed}"
     path = os.path.join(HERE, "results", rid + ".jsonl")
     os.makedirs(os.path.dirname(path), exist_ok=True)
