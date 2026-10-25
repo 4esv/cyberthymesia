@@ -210,3 +210,42 @@ def test_hot_budget_pins_and_no_duplicates():
     for budget in range(3000, 3500, 41):
         b, nrec, nhot = gf.header_hot(its, budget, PINNED, ev, 5)
         assert budget - len(b.encode()) < 200
+
+# ---------- (A1) dev/test split is reproducible, disjoint, and keeps the pilot in dev ----------
+
+def _splits_mod():
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "splits", "make.py")
+    spec = importlib.util.spec_from_file_location("splits_make", p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+@pytest.mark.parametrize("ds", ["lme", "locomo"])
+def test_A1_split_reproduces_files_and_is_clean(ds):
+    import json, data
+    here = os.path.dirname(os.path.abspath(__file__))
+    if not os.path.exists(data.LME if ds == "lme" else data.LOCOMO):
+        pytest.skip("dataset not downloaded")
+    m = _splits_mod()
+    files, _ = m.build(ds)
+    for name, text in files.items():
+        assert open(os.path.join(here, "splits", name), "rb").read() == text.encode()   # byte-for-byte
+    dev = json.load(open(os.path.join(here, "splits", f"{ds}_dev.json")))["qids"]
+    test = json.load(open(os.path.join(here, "splits", f"{ds}_test.json")))["qids"]
+    pilot = json.load(open(os.path.join(here, "samples", f"{ds}_n50.json")))["qids"]
+    assert not set(dev) & set(test)
+    assert set(pilot) <= set(dev)
+    assert sorted(dev + test) == sorted(q.qid for q in data.load(ds))
+    assert len(dev) + len(test) == (500 if ds == "lme" else 1540)
+
+def test_A1_split_function_is_deterministic_and_forces_pilot():
+    m = _splits_mod()
+    class Q:  # minimal stand-in
+        def __init__(s, i, k): s.qid, s.stratum = i, k
+    qs = [Q(f"q{i}", "a" if i % 2 else "b") for i in range(100)]
+    pilot = {"q1", "q3", "q5", "q7", "q9", "q11", "q13", "q15", "q17", "q19", "q21", "q23", "q25", "q27", "q29", "q31"}  # 16 > 30% of 50
+    d1, t1, c1 = m.split(qs, pilot)
+    d2, t2, c2 = m.split(list(reversed(qs)), pilot)
+    assert sorted(d1) == sorted(d2) and sorted(t1) == sorted(t2)    # input order does not matter
+    assert pilot <= set(d1) and not set(d1) & set(t1) and c1["a"]["dev"] == 16
+    assert c1["b"]["dev"] == 15 and c1["b"]["test"] == 35
