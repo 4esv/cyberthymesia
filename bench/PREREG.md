@@ -79,4 +79,49 @@ A hypothesis that fails is reported as failed.
 
 ## Amendments
 
-(none)
+### A1, 2026-10-25: two stages, held-out test split, frontier objective
+
+Reason: after the pilot (n=50 per dataset, 3 seeds, all of B0-FG, results in
+the bench/results pilot files), the goal widened. Old: rank fixed designs.
+New: find the best fixed-header + search design. Tuning a design on the same
+questions it is scored on would overfit, so the question sets are split
+before any further run.
+
+- **Split.** Each dataset is split once by a seeded hash of qid (seed
+  20261025), stratified by question type: dev 30%, test 70%. All pilot
+  questions go to dev, and test is filled from questions the pilot never
+  saw. Test is used exactly twice: in stage 1 and in the final run. The
+  split lists are committed before stage 1 runs.
+- **Objective.** The deliverable is a frontier: accuracy against mean
+  context tokens per answer, with headers at 1k, 2k, 4k and 8k tokens. A
+  design is better if it is more accurate at the same budget. "Best" is the
+  design that is not beaten at any budget, reported per model.
+- **Stage 1 (confirm, on test, frozen designs).** C, D (LoCoMo only; LME
+  summaries are unaffordable), E, G, F (LoCoMo only; on LME it is identical
+  to E), FG. One seed each on DeepSeek flash. Primary claims, Holm-corrected:
+  - S1. Some header+search design (E, F or FG) is at least as accurate as D.
+  - S2. That design is within 3 points of the most accurate condition, or
+    is the most accurate.
+  If S1 or S2 fails, stage 2 searches whatever design won instead.
+- **Stage 2 (search, on dev only).** Vary one factor at a time from the
+  stage-1 winner:
+  - header content (recent tail, use-ranked, pins/decisions, a written
+    digest)
+  - header budget (1k, 2k, 4k, 8k)
+  - search (substring, BM25, dense, hybrid)
+  - hit format (snippet length, ids, dates)
+  - zoom granularity
+  - a nudge that tells the model to search before claiming absence (the
+    pilot found D answering with zero tool calls)
+  Every variant tried is logged, including the ones that lose.
+- **Final (on test, once).** The stage-2 winner at each budget against the
+  stage-1 conditions, on two answer models: DeepSeek flash plus one
+  Anthropic model on the Max-plan agent credit. Reported with the
+  stage-2 search count, so the reader can judge how much selection
+  happened.
+- **Subagent fidelity (exploratory, not confirmatory).** A subagent answers
+  questions about its parent's session. It gets either a written brief, or
+  the parent's header plus search over the parent's log.
+- **Spend caps.** DeepSeek: stop at $10 of the $11.86 balance unless topped
+  up. Claude: at most $60 of the $100 credit, with a running tally in
+  every report.
