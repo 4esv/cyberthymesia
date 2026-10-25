@@ -84,3 +84,43 @@ uv run python cyth_bench.py locomo lme        # ingest + summaries + views, cach
 uv run python run.py --dataset lme --cond D --n 50 --seed 0
 uv run python run.py --dataset lme --cond E --n 50 --seed 0
 ```
+
+# Conditions G, F, FG (unit 3)
+
+Same answerer, judge, sampling, SYSTEM prompt, user-message format, result-row schema (plus the keys below) and tool
+budget (8 calls) as units 1-2. Code: `gf.py` (new), `run.py` (`--cond G|F|FG`), `report.py`. Embedding model: DATA.md.
+
+## G: hybrid
+C exactly (no context block; tools named `find`, `zoom`; `zoom` unchanged; output lines `id | snippet`), except `find`:
+- ranking = reciprocal rank fusion, k = 60, of (a) BM25 (Okapi, k1 1.5, b 0.75, `\w+` lowercase tokens, no stemming, positive scores only) and
+  (b) dense cosine (bge-small); each list cut to depth 100 first; top 20 by fused score, ties newest first.
+- Displayed in fused-rank order, best first (C is newest first). Only the `find` description changes ("hybrid keyword + semantic ranking … best first").
+- Snippet: C's window (-80/+120 chars) around the first occurrence of the longest query term found in the item; when no query term occurs
+  (dense-only hit) the first 200 chars.
+- `regex=true`: C's regex path (newest 20 matches), unchanged.
+
+## F: hot-path
+E's context shape and budget: cyth contract + `<recent>` + the same `<pinned>` block, same cyth store, same `memory_find`/`memory_zoom`
+(cyth FTS5 bm25), same per-dataset byte budget as E (LME 19285, LoCoMo 22526; asserted `len(block) <= budget`).
+- score(item) at question j = sum over earlier events e of exp(-(j - e)/10); j = position in the history's question order.
+- Event for item i at question e: model called `memory_zoom` on `#i` or `#i@off` (successful; range zooms `#a-b` return summaries, not items, so they
+  do not count), OR i appeared in a `memory_find` hit list AND the final answer contains `#i`. ("Hits the model subsequently zoomed" is already a zoom
+  event.) One event per (item, question) however often it was touched. Warm-up and scored questions both add events. A question that errored adds none.
+- Block = `<hot>` (items with score > 0 by score desc, ties newest first; whole items that fit; skip too-big ones, stop below 200 bytes left),
+  then `<recent>` (E's rule on the remaining space: newest-first whole items, the one that doesn't fit clipped in if >= 200 bytes left), each
+  printed oldest first, then `<pinned>` (always, budgeted first, as in E). Own contract text `F_CONTRACT` (every sentence true of F).
+- Empty use-history (every LME question; the first LoCoMo question of each conversation): block is byte-identical to E's (E's contract, no `<hot>`).
+  So F-lme = E-lme + sampling noise: the prereg negative control.
+- State: one `events` dict per history, accumulated over that history's questions in dataset order, per (condition, seed) run; never shared between seeds/conditions.
+- LoCoMo: each conversation containing a sampled question is run in conversation order from its first question up to its last sampled question.
+  Unsampled questions in that range are warm-up rows (`warmup:true`; same pipeline, judge skipped, never scored). Questions after the last sampled
+  one cannot affect a scored row and are not run. 1200 warm-up + 50 scored = 1250 questions per run (of 1540 in the dataset). Category 5 is excluded as everywhere.
+- Rows add `hot_items` (items in `<hot>`), `e_items` (items in `<recent>`), `events_added`, `ctx_first`, `ctx_calls`; no resume (a run restarts from zero).
+
+## FG
+F with G's find, for non-regex `memory_find`: same hybrid ranking as G, but printed in cyth's search format (`#n|<leaf line from the cyth store>` + `\n  <snippet ≤120 bytes>`,
+so hit lists are parsed the same way for the use-history). `regex=true` falls back to cyth's regex search (F's own, not C's). `memory_zoom` unchanged.
+
+## Other additions (all conditions, new runs only)
+`ctx_first` (prompt tokens of the first model call) and `ctx_calls` (all calls) are recorded; unit 1-2 rows lack them, and
+`report.py` infers the first-call count only for rows with one model call (coverage `k` is printed).

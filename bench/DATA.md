@@ -36,3 +36,15 @@ Downloads are untrusted data: parsed as JSON only, never executed. `data/` is gi
   | output | 1.20 | 0.60 | 3.96 |
   Peak = 01:00-04:00 and 06:00-10:00 UTC Mon-Fri. Costs in reports use peak (upper bound) and off-peak.
 - Usage (prompt, cached, completion) is recorded per row (answer calls in `usage`, judge in `judge_usage`).
+
+## Embedding model (unit 3, condition G / FG)
+- Local only; no embedding API. `fastembed 0.x` (ONNX Runtime, CPU) via `.venv/bin/python -m`: installed with
+  `uv pip install --python .venv/bin/python fastembed` (not added to pyproject/uv.lock; `uv run` is not used for G/FG).
+- Model: BAAI/bge-small-en-v1.5 (MIT, 384-d, 512-token truncation). fastembed's `BAAI/bge-small-en-v1.5` resolves to the
+  Qdrant int8 ONNX export, so the exact artifact is HF `Qdrant/bge-small-en-v1.5-onnx-Q` at revision
+  `aa8f8b060edb00e03bfdd08813a2949946c8ba55` (file `model_optimized.onnx`; lastModified 2026-09-24), loaded with
+  `snapshot_download(revision=...)` + `specific_model_path`. The upstream BAAI repo revision is
+  `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a` (2024-02-22); the quantised export is NOT bit-identical to it.
+- Queries get BGE's retrieval prefix `Represent this sentence for searching relevant passages: `; items are embedded as-is
+  (`[date] role: content`). Vectors are L2-normalised; score = cosine.
+- Cache: `bench/data/emb/bge-small-en-v1.5-aa8f8b06.sqlite` (key sha256(item text) -> float32 blob; model files under `data/emb/hf/`). Gitignored with `data/`.
