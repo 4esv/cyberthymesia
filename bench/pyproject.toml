@@ -1,0 +1,6 @@
+[project]
+name = "cyth-membench"
+version = "0.0.1"
+description = "Memory benchmark harness (see PREREG.md)"
+requires-python = ">=3.11"
+dependencies = []  # stdlib only: urllib + concurrent.futures
