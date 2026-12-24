@@ -286,7 +286,7 @@ read the log as it is now.
   say so and unpin it.
 ```
 
-## 8. Core API (`core/src/index.ts`, Node ≥ 22, `node:sqlite`, zero deps)
+## 8. Core API (`core/src/index.ts`, Node ≥ 22.18, `node:sqlite`, zero deps)
 
 ```ts
 openStore(cwd: string, opts?: { home?: string }): Store

@@ -48,8 +48,11 @@ const lines = [
 ]
 writeFileSync(session, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
 
+// Node 22 calls node:sqlite experimental on stderr; the tests below read cyth's own stderr
+const QUIET = '--disable-warning=ExperimentalWarning'
+
 function run(...args: string[]) {
-  return spawnSync(process.execPath, [CLI, '--home', home, '--cwd', cwd, ...args], { encoding: 'utf8' })
+  return spawnSync(process.execPath, [QUIET, CLI, '--home', home, '--cwd', cwd, ...args], { encoding: 'utf8' })
 }
 
 function json(...args: string[]): any {
